@@ -252,10 +252,29 @@ function getCliente_(req, user) {
   return { ok:true, cliente:c };
 }
 
+// Normalização para comparar duplicados: número sem pontuação/zeros à esquerda; nome sem acento/pontuação/espaços extras.
+function normNum_(v) { return String(v||'').toUpperCase().replace(/[^0-9A-Z]/g,'').replace(/^0+(?=.)/,''); }
+function normNome_(v) {
+  return String(v||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'')
+    .toUpperCase().replace(/[^0-9A-Z]+/g,' ').trim();
+}
+function buscaDuplicados_(c, ignorarId) {
+  const num = normNum_(c.NumeroCliente), nome = normNome_(c.Nome);
+  return readClientes_().filter(x => String(x.ID) !== String(ignorarId||'') &&
+    ((num && normNum_(x.NumeroCliente) === num) || (nome && normNome_(x.Nome) === nome))
+  ).map(x => ({ ID:x.ID, NumeroCliente:x.NumeroCliente, Nome:x.Nome, Base:normBase_(x.Base),
+    Status:normStatus_(x.Status),
+    Motivo: (num && normNum_(x.NumeroCliente) === num ? 'número' : '') +
+            (num && normNum_(x.NumeroCliente) === num && nome && normNome_(x.Nome) === nome ? ' e ' : '') +
+            (nome && normNome_(x.Nome) === nome ? 'nome' : '') }));
+}
+
 function createCliente_(req, user) {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
   const sh = ss.getSheetByName(SH_CLIENTES);
   const c = req.cliente || {};
+  const dups = buscaDuplicados_(c);
+  if (dups.length && req.forcar !== true) return { ok:false, error:'DUPLICADO', duplicados:dups };
   const id = 'C' + Utilities.formatDate(new Date(),'GMT-3','yyyyMMddHHmmss');
   const now = new Date();
   const fotos = normFotos_(c.Fotos !== undefined ? c.Fotos : c.Foto);
@@ -270,7 +289,8 @@ function createCliente_(req, user) {
   const linha = sh.getLastRow();
   sh.getRange(linha, ensureCol_(sh, 'Propriedade')).setValue(normProp_(c.Propriedade));
   sh.getRange(linha, ensureCol_(sh, 'Base')).setValue(normBase_(c.Base) || baseSugerida_(c.Nome));
-  log_(user, 'CADASTRO', id, 'Cliente ' + s_(c.NumeroCliente));
+  log_(user, dups.length ? 'CADASTRO_DUPLICADO' : 'CADASTRO', id, 'Cliente ' + s_(c.NumeroCliente) +
+    (dups.length ? ' | Confirmado apesar de: ' + dups.map(d => d.NumeroCliente + ' - ' + d.Nome).join('; ') : ''));
   return { ok:true, id:id };
 }
 
@@ -279,6 +299,12 @@ function updateCliente_(req, user) {
   const sh = ss.getSheetByName(SH_CLIENTES);
   const rows = sh.getDataRange().getValues();
   const c = req.cliente || {};
+  const atual = rows.filter((r,i) => i && String(r[0]) === String(req.id))[0];
+  const mudouChave = atual && (
+    (c.NumeroCliente !== undefined && normNum_(c.NumeroCliente) !== normNum_(atual[1])) ||
+    (c.Nome !== undefined && normNome_(c.Nome) !== normNome_(atual[2])));
+  const dups = mudouChave ? buscaDuplicados_(c, req.id) : [];
+  if (dups.length && req.forcar !== true) return { ok:false, error:'DUPLICADO', duplicados:dups };
   for (let i=1; i<rows.length; i++) {
     if (String(rows[i][0]) === String(req.id)) {
       const r = i+1;
@@ -301,7 +327,7 @@ function updateCliente_(req, user) {
       if (c.Propriedade !== undefined) sh.getRange(r, ensureCol_(sh, 'Propriedade')).setValue(normProp_(c.Propriedade));
       if (normBase_(c.Base)) sh.getRange(r, ensureCol_(sh, 'Base')).setValue(normBase_(c.Base));
       sh.getRange(r, 20).setValue(new Date());
-      log_(user, 'ATUALIZACAO', req.id, '');
+      log_(user, 'ATUALIZACAO', req.id, dups.length ? 'Confirmado apesar de duplicidade com: ' + dups.map(d => d.NumeroCliente + ' - ' + d.Nome).join('; ') : '');
       return { ok:true };
     }
   }
@@ -451,6 +477,7 @@ function getLogs_(req) {
 }
 
 function getStats_(req) {
+  garanteBase_();
   const clientes = readClientes_();
   const ativos = clientes.filter(c => String(c.Status) !== 'Inativo');
   const totalCanais = ativos.reduce((a,c)=>a + (Number(c.Canais)||0), 0);
@@ -473,7 +500,9 @@ function getStats_(req) {
     totalEquipamentos:ativos.length, totalCameras:totalCameras, totalCanais:totalCanais,
     linksAtivos:linksAtivos, linksExpirados:linksExpirados, ultimosClientes:ultimos,
     clientesLocados:clientesLocados, clientesProprios:clientesProprios,
-    clientesSemPropriedade:ativos.length - clientesLocados - clientesProprios
+    clientesSemPropriedade:ativos.length - clientesLocados - clientesProprios,
+    clientesVR:clientes.filter(c => normBase_(c.Base) === 'Volta Redonda').length,
+    clientesNT:clientes.filter(c => normBase_(c.Base) === 'Niterói').length
   }};
 }
 

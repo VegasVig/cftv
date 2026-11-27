@@ -255,13 +255,48 @@ async function salvar(id){
   if(!cliente.NumeroCliente || !cliente.Nome){ toast('Preencha número e nome.','err'); return; }
   if(!cliente.Base){ toast('Informe a base: Volta Redonda ou Niterói.','err'); return; }
   if(!cliente.Propriedade){ toast('Informe se o equipamento é Aluguel ou Próprio.','err'); return; }
-  closeModal(); showLoading(true);
-  try{
-    const r = id ? await api('update',{id,cliente}) : await api('create',{cliente});
-    if(r.ok){ toast(id?'Cliente atualizado!':'Cliente cadastrado!'); await load(); }
-    else toast('Erro ao salvar','err');
-  }catch(e){ toast('Falha de conexão','err'); }
-  finally{ showLoading(false); }
+  let forcar = false;
+  while(true){
+    showLoading(true);
+    let r;
+    try{ r = id ? await api('update',{id,cliente,forcar}) : await api('create',{cliente,forcar}); }
+    catch(e){ showLoading(false); toast('Falha de conexão','err'); return; }
+    showLoading(false);
+    if(r.ok){ closeModal(); toast(id?'Cliente atualizado!':'Cliente cadastrado!'); await load(); return; }
+    if(r.error==='NAO_AUTORIZADO'){ logout(); return; }
+    if(r.error==='DUPLICADO' && !forcar){
+      if(!(await confirmarDuplicado(r.duplicados||[], !!id))) return;
+      forcar = true; continue;
+    }
+    toast('Erro ao salvar','err'); return;
+  }
+}
+
+function confirmarDuplicado(dups, isEdit){
+  return new Promise(resolve=>{
+    const bg = document.createElement('div');
+    bg.className = 'modal-bg show'; bg.style.zIndex = 200;
+    bg.innerHTML = `<div class="modal" style="max-width:520px">
+      <div class="modal-head"><h3>⚠️ Cliente já cadastrado</h3></div>
+      <div class="modal-body">
+        <p style="margin:0 0 14px">Já existe ${dups.length>1?dups.length+' clientes':'um cliente'} com o mesmo número ou nome:</p>
+        <div class="table-wrap"><table><thead><tr><th>Número</th><th>Nome</th><th>Base</th><th>Igual em</th></tr></thead><tbody>
+        ${dups.map(d=>`<tr><td class="tag">${escapeHTML(d.NumeroCliente)}</td><td>${escapeHTML(d.Nome)}${d.Status==='Inativo'?' <small>(inativo)</small>':''}</td>
+          <td>${escapeHTML(d.Base||'—')}</td><td>${escapeHTML(d.Motivo)}</td></tr>`).join('')}
+        </tbody></table></div>
+        <p style="margin:14px 0 0">${isEdit?'Salvar a alteração':'Criar o cadastro'} mesmo assim?</p>
+      </div>
+      <div class="modal-foot">
+        <button class="btn secondary sm" data-r="0">Cancelar e revisar</button>
+        <button class="btn danger sm" data-r="1">${isEdit?'Salvar':'Criar'} mesmo assim</button>
+      </div></div>`;
+    bg.addEventListener('click', e=>{
+      const b = e.target.closest('[data-r]');
+      if(!b && e.target!==bg) return;
+      bg.remove(); resolve(!!b && b.dataset.r==='1');
+    });
+    document.body.appendChild(bg);
+  });
 }
 
 /* ---------- DETALHES ---------- */

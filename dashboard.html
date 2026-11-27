@@ -50,6 +50,8 @@ async function load(){
     document.getElementById('stats').innerHTML =
       statCard('clients', s.totalClientes, 'Clientes cadastrados') +
       statCard('shield', s.clientesAtivos, 'Clientes ativos','green') +
+      statCard('clients', s.clientesVR ?? '—', 'Clientes Volta Redonda','cyan') +
+      statCard('clients', s.clientesNT ?? '—', 'Clientes Niterói','amber') +
       statCard('cam', s.totalCameras, 'Câmeras cadastradas','cyan') +
       statCard('dash', s.totalCanais, 'Canais totais') +
       statCard('cam', s.clientesLocados ?? '—', 'Clientes locados','amber') +
